@@ -1,10 +1,43 @@
 
 const axios = require("axios");
 
-const PYTHON_SERVICE_URL = process.env.PYTHON_SERVICE_URL;
+const PYTHON_SERVICE_URL = (process.env.PYTHON_SERVICE_URL || "").replace(/\/+$/, "");
 
 if (!PYTHON_SERVICE_URL) {
   console.warn("PYTHON_SERVICE_URL is not configured.");
+}
+
+const axiosClient = axios.create({
+  baseURL: PYTHON_SERVICE_URL,
+  timeout: 30000,
+  maxBodyLength: 5 * 1024 * 1024,
+});
+
+function sessionPayload(req, res) {
+  const sessionId = req.body?.session_id ?? "default";
+
+  if (typeof sessionId !== "string" || sessionId.length === 0 || sessionId.length > 100) {
+    res.status(400).json({
+      success: false,
+      message: "A valid session_id is required.",
+    });
+    return null;
+  }
+
+  return sessionId;
+}
+
+function forwardError(res, error, fallbackMessage) {
+  const upstreamStatus = error.response?.status;
+  const upstreamDetail = error.response?.data?.detail;
+  const status = upstreamStatus >= 400 && upstreamStatus < 500 ? upstreamStatus : 502;
+
+  console.error("Python recognition service error:", upstreamDetail || error.message);
+
+  return res.status(status).json({
+    success: false,
+    message: fallbackMessage,
+  });
 }
 
 /**
@@ -19,24 +52,27 @@ async function predictSign(req, res) {
       });
     }
 
-    const { image, session_id = "default" } = req.body;
+    const sessionId = sessionPayload(req, res);
+    if (!sessionId) return;
 
-    if (!image || typeof image !== "string") {
+    const { image } = req.body;
+
+    if (
+      typeof image !== "string"
+      || !image.startsWith("data:image/")
+      || image.length > 5_500_000
+    ) {
       return res.status(400).json({
         success: false,
-        message: "A Base64 webcam image is required.",
+        message: "A valid, size-limited Base64 webcam image data URL is required.",
       });
     }
 
-    const response = await axios.post(
-      `${PYTHON_SERVICE_URL}/predict`,
+    const response = await axiosClient.post(
+      "/predict",
       {
         image,
-        session_id,
-      },
-      {
-        timeout: 30000,
-        maxBodyLength: 5 * 1024 * 1024,
+        session_id: sessionId,
       }
     );
 
@@ -45,16 +81,7 @@ async function predictSign(req, res) {
       ...response.data,
     });
   } catch (error) {
-    console.error(
-      "Python prediction service error:",
-      error.response?.data || error.message
-    );
-
-    return res.status(error.response?.status || 502).json({
-      success: false,
-      message: "Python recognition service failed.",
-      error: error.response?.data?.detail || error.message,
-    });
+    return forwardError(res, error, "Python recognition service failed.");
   }
 }
 
@@ -70,7 +97,10 @@ async function editText(req, res) {
       });
     }
 
-    const { session_id = "default", action } = req.body;
+    const sessionId = sessionPayload(req, res);
+    if (!sessionId) return;
+
+    const { action } = req.body;
 
     if (!["backspace", "space", "clear"].includes(action)) {
       return res.status(400).json({
@@ -79,23 +109,21 @@ async function editText(req, res) {
       });
     }
 
-    const response = await axios.post(
-      `${PYTHON_SERVICE_URL}/edit-text`,
+    const response = await axiosClient.post(
+      "/edit-text",
       {
-        session_id,
+        session_id: sessionId,
         action,
       },
       { timeout: 15000 }
     );
 
-    return res.json(response.data);
-  } catch (error) {
-    console.error("Edit text error:", error.message);
-
-    return res.status(502).json({
-      success: false,
-      message: "Unable to edit recognized text.",
+    return res.json({
+      success: true,
+      ...response.data,
     });
+  } catch (error) {
+    return forwardError(res, error, "Unable to edit recognized text.");
   }
 }
 
@@ -111,22 +139,21 @@ async function resetSession(req, res) {
       });
     }
 
-    const { session_id = "default" } = req.body;
+    const sessionId = sessionPayload(req, res);
+    if (!sessionId) return;
 
-    const response = await axios.post(
-      `${PYTHON_SERVICE_URL}/reset`,
-      { session_id },
+    const response = await axiosClient.post(
+      "/reset",
+      { session_id: sessionId },
       { timeout: 15000 }
     );
 
-    return res.json(response.data);
-  } catch (error) {
-    console.error("Reset session error:", error.message);
-
-    return res.status(502).json({
-      success: false,
-      message: "Unable to reset recognition session.",
+    return res.json({
+      success: true,
+      ...response.data,
     });
+  } catch (error) {
+    return forwardError(res, error, "Unable to reset recognition session.");
   }
 }
 

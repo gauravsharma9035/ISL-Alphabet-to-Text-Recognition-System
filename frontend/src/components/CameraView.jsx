@@ -221,7 +221,7 @@ setError("");
     } catch (err) {
       if (activeRef.current && epoch === requestEpochRef.current) {
         console.error("Python recognition request failed:", err);
-        setError("Cannot reach the Python recognition API on port 8000.");
+        setError("Cannot reach the recognition service. Please try again.");
       }
     } finally {
       if (epoch === requestEpochRef.current) {
@@ -301,8 +301,13 @@ setError("");
       lastPredictTimeRef.current = 0;
       setIsPredicting(false);
 
+      if (!window.isSecureContext) {
+        setError("Camera access requires HTTPS or a secure local development origin.");
+        return;
+      }
+
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        setError("Camera API is not supported by this browser.");
+        setError("Camera access is not supported by this browser.");
         return;
       }
 

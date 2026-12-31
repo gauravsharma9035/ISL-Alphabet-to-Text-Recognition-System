@@ -1,5 +1,6 @@
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
+const mongoose = require("mongoose");
 
 const User = require("../models/User");
 
@@ -9,6 +10,12 @@ const User = require("../models/User");
 
 const signup = async (req, res) => {
   try {
+    if (mongoose.connection.readyState !== 1) {
+      return res.status(503).json({
+        message: "Database is unavailable.",
+      });
+    }
+
     const { name, email, password } = req.body;
 
     // Check required fields
@@ -70,6 +77,18 @@ const signup = async (req, res) => {
 
 const login = async (req, res) => {
   try {
+    if (mongoose.connection.readyState !== 1) {
+      return res.status(503).json({
+        message: "Database is unavailable.",
+      });
+    }
+
+    if (!process.env.JWT_SECRET) {
+      return res.status(503).json({
+        message: "Authentication is not configured.",
+      });
+    }
+
     const { email, password } = req.body;
 
     // Check fields

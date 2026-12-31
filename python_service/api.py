@@ -7,6 +7,7 @@ from threading import Lock
 import base64
 import binascii
 import json
+import os
 import time
 
 import cv2
@@ -16,7 +17,7 @@ import tensorflow as tf
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 # ---------------- CONFIGURATION ----------------
@@ -38,16 +39,15 @@ SPACE_STABLE_FRAMES = 12
 
 app = FastAPI(title="ISL Recognition API")
 
+allowed_origins = [
+    origin.strip()
+    for origin in os.getenv("ALLOWED_ORIGINS", "").split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://localhost:5174",
-        "http://127.0.0.1:5174",
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-    ],
+    allow_origins=allowed_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -80,16 +80,16 @@ sessions = {}
 # ---------------- REQUEST MODELS ----------------
 
 class FrameRequest(BaseModel):
-    image: str
-    session_id: str = "default"
+    image: str = Field(min_length=1, max_length=5_500_000)
+    session_id: str = Field(default="default", min_length=1, max_length=100)
 
 
 class SessionRequest(BaseModel):
-    session_id: str = "default"
+    session_id: str = Field(default="default", min_length=1, max_length=100)
 
 
 class EditTextRequest(BaseModel):
-    session_id: str = "default"
+    session_id: str = Field(default="default", min_length=1, max_length=100)
     action: str
 
 
@@ -218,6 +218,16 @@ def validate_session_id(session_id):
         )
 
 
+def prune_sessions(now):
+    expired = [
+        session_id
+        for session_id, state in sessions.items()
+        if now - state["last_seen"] > 1800
+    ]
+    for session_id in expired:
+        del sessions[session_id]
+
+
 # ---------------- HEALTH ROUTES ----------------
 
 @app.get("/")
@@ -234,6 +244,7 @@ def health():
         "status": "ok",
         "model": "customY_v2",
         "labels": len(labels),
+        "model_loaded": model is not None,
     }
 
 
@@ -277,13 +288,7 @@ def predict(request: FrameRequest):
         state = sessions[request.session_id]
         state["last_seen"] = now
 
-        # Remove abandoned sessions.
-        for sid in list(sessions):
-            if (
-                sid != request.session_id
-                and now - sessions[sid]["last_seen"] > 1800
-            ):
-                del sessions[sid]
+        prune_sessions(now)
 
         result = hands.process(
             cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
@@ -421,6 +426,7 @@ def edit_text(request: EditTextRequest):
         )
 
     with process_lock:
+        prune_sessions(time.monotonic())
         if request.session_id not in sessions:
             sessions[request.session_id] = new_state()
 
@@ -453,6 +459,7 @@ def reset(request: SessionRequest):
     validate_session_id(request.session_id)
 
     with process_lock:
+        prune_sessions(time.monotonic())
         sessions[request.session_id] = new_state()
 
     return {
