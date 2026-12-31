@@ -3,8 +3,12 @@ import axios from "axios";
 
 const apiUrl = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
 
+if (!apiUrl) {
+  console.error("VITE_API_URL is not configured.");
+}
+
 const islApi = axios.create({
-  baseURL: `${apiUrl}/api/predict`,
+  baseURL: `${apiUrl}/api/predict/`,
   headers: {
     "Content-Type": "application/json",
   },

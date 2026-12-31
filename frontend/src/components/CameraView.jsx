@@ -176,7 +176,7 @@ capture.height = Math.round(960 * video.videoHeight / video.videoWidth);
       if (!ctx) return;
       ctx.drawImage(video, 0, 0, capture.width, capture.height);
 
-      const response = await islApi.post("/predict", {
+      const response = await islApi.post("", {
         image: capture.toDataURL("image/jpeg", 0.8),
         session_id: sessionIdRef.current,
       });
