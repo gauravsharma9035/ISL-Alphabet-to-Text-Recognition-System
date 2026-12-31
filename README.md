@@ -1,1 +1,1 @@
-# Major_Project
+Indian Sign Language to Text System
